@@ -34,12 +34,107 @@
         </div>
     </div>
 
-    {{-- Canvas --}}
-    <div class="flex-1 relative overflow-hidden">
-        <canvas
-            x-ref="canvas"
-            class="block w-full h-full"
-            style="touch-action: none;"
-        ></canvas>
+    <div class="flex flex-1 overflow-hidden">
+        {{-- Canvas --}}
+        <div class="flex-1 relative overflow-hidden">
+            <canvas
+                x-ref="canvas"
+                class="block w-full h-full"
+                style="touch-action: none;"
+            ></canvas>
+        </div>
+
+        {{-- Panneau latéral propriétés --}}
+        <div
+            x-show="hasSelection"
+            x-transition:enter="transition ease-out duration-200"
+            x-transition:enter-start="translate-x-full"
+            x-transition:enter-end="translate-x-0"
+            x-transition:leave="transition ease-in duration-150"
+            x-transition:leave-start="translate-x-0"
+            x-transition:leave-end="translate-x-full"
+            class="w-64 bg-white border-l border-gray-200 shadow-sm flex flex-col"
+        >
+            <div class="px-4 py-3 border-b border-gray-200">
+                <h2 class="text-sm font-semibold text-gray-800">Propriétés</h2>
+                <p class="text-xs text-gray-500 mt-0.5" x-text="selectedType === 'wall' ? 'Mur' : 'Rack'"></p>
+            </div>
+
+            <div class="px-4 py-4 flex flex-col gap-4">
+                {{-- Position --}}
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="flex flex-col gap-1">
+                        <span class="text-xs font-medium text-gray-600">X (px)</span>
+                        <input
+                            type="number"
+                            x-model.number="selectedX"
+                            @input="applyProperties()"
+                            step="10"
+                            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        >
+                    </label>
+                    <label class="flex flex-col gap-1">
+                        <span class="text-xs font-medium text-gray-600">Y (px)</span>
+                        <input
+                            type="number"
+                            x-model.number="selectedY"
+                            @input="applyProperties()"
+                            step="10"
+                            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                        >
+                    </label>
+                </div>
+
+                {{-- Largeur --}}
+                <label class="flex flex-col gap-1">
+                    <span class="text-xs font-medium text-gray-600">Largeur (px)</span>
+                    <input
+                        type="number"
+                        x-model.number="selectedLargeur"
+                        @input="applyProperties()"
+                        min="10"
+                        step="10"
+                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                </label>
+
+                {{-- Longueur --}}
+                <label class="flex flex-col gap-1">
+                    <span class="text-xs font-medium text-gray-600">Longueur (px)</span>
+                    <input
+                        type="number"
+                        x-model.number="selectedLongueur"
+                        @input="applyProperties()"
+                        min="10"
+                        step="10"
+                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                </label>
+
+                {{-- Rotation --}}
+                <label class="flex flex-col gap-1">
+                    <span class="text-xs font-medium text-gray-600">Rotation (°)</span>
+                    <input
+                        type="number"
+                        x-model.number="selectedRotation"
+                        @input="applyProperties()"
+                        min="0"
+                        max="359"
+                        step="90"
+                        class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                </label>
+            </div>
+
+            {{-- Supprimer --}}
+            <div class="mt-auto px-4 py-4 border-t border-gray-200">
+                <button
+                    @click="removeSelected()"
+                    class="w-full px-4 py-2 text-sm font-medium text-white bg-red-500 rounded-lg hover:bg-red-600 active:bg-red-700 transition-colors"
+                >
+                    Supprimer
+                </button>
+            </div>
+        </div>
     </div>
 </div>

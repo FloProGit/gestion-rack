@@ -38,19 +38,21 @@ export class CanvasManager {
         this.ctx = ctx;
 
         this.setupPointerEvents();
-        this.resizeCanvas();
-        window.addEventListener('resize', () => this.resizeCanvas());
+        this.setupResizeObserver();
     }
 
     // --- Gestion du canvas ---
 
-    private resizeCanvas(): void {
+    private setupResizeObserver(): void {
         const parent = this.canvas.parentElement;
-        if (parent) {
+        if (!parent) return;
+
+        const observer = new ResizeObserver(() => {
             this.canvas.width = parent.clientWidth;
             this.canvas.height = parent.clientHeight;
-        }
-        this.render();
+            this.render();
+        });
+        observer.observe(parent);
     }
 
     // --- API publique ---
@@ -81,6 +83,16 @@ export class CanvasManager {
 
     getShapes(): Shape[] {
         return this.shapes;
+    }
+
+    updateSelectedShape(x: number, y: number, largeur: number, longueur: number, rotation: number): void {
+        if (!this.selectedShape) return;
+        this.selectedShape.position.x = x;
+        this.selectedShape.position.y = y;
+        this.selectedShape.largeur = Math.max(10, largeur);
+        this.selectedShape.longueur = Math.max(10, longueur);
+        this.selectedShape.rotation = ((rotation % 360) + 360) % 360;
+        this.render();
     }
 
     serialize(): Record<string, unknown>[] {
@@ -180,6 +192,10 @@ export class CanvasManager {
 
     private onPointerUp(e: PointerEvent): void {
         if (e.pointerId !== this.activePointerId) return;
+        // Resynchroniser le panneau après un drag (position/rotation ont pu changer)
+        if (this.dragMode !== 'none' && this.selectedShape) {
+            this.onSelectionChange?.(this.selectedShape);
+        }
         this.activePointerId = null;
         this.dragMode = 'none';
     }

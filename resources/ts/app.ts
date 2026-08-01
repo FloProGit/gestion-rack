@@ -20,6 +20,10 @@ document.addEventListener('alpine:init', () => {
         return {
             hasSelection: false,
             selectedType: '',
+            selectedX: 0,
+            selectedY: 0,
+            selectedLargeur: 0,
+            selectedLongueur: 0,
             selectedRotation: 0,
 
             init() {
@@ -29,8 +33,23 @@ document.addEventListener('alpine:init', () => {
                 manager.onSelectionChange = (shape) => {
                     this.hasSelection = shape !== null;
                     this.selectedType = shape?.type ?? '';
+                    this.selectedX = Math.round(shape?.position.x ?? 0);
+                    this.selectedY = Math.round(shape?.position.y ?? 0);
+                    this.selectedLargeur = shape?.largeur ?? 0;
+                    this.selectedLongueur = shape?.longueur ?? 0;
                     this.selectedRotation = shape?.rotation ?? 0;
                 };
+            },
+
+            applyProperties() {
+                if (!manager) return;
+                manager.updateSelectedShape(
+                    this.selectedX,
+                    this.selectedY,
+                    this.selectedLargeur,
+                    this.selectedLongueur,
+                    this.selectedRotation,
+                );
             },
 
             addWall() {
