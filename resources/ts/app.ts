@@ -54,12 +54,11 @@ document.addEventListener('alpine:init', () => {
 
             addWall() {
                 if (!manager) return;
-                const canvas = manager['canvas'] as HTMLCanvasElement;
                 const wall = new Wall(
                     nextId('wall'),
-                    new Vector2(canvas.width / 2, canvas.height / 2),
-                    120, // largeur
-                    14,  // longueur (épaisseur visuelle du mur)
+                    new Vector2(0, 0),
+                    14,  // largeur (épaisseur du mur)
+                    120, // longueur
                     0,
                     14,
                 );
@@ -68,10 +67,9 @@ document.addEventListener('alpine:init', () => {
 
             addRack() {
                 if (!manager) return;
-                const canvas = manager['canvas'] as HTMLCanvasElement;
                 const rack = new Rack(
                     nextId('rack'),
-                    new Vector2(canvas.width / 2, canvas.height / 2),
+                    new Vector2(0, 0),
                     80,  // largeur
                     120, // longueur
                     0,

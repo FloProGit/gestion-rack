@@ -1,9 +1,13 @@
 import { Vector2 } from '../models/Vector2';
 import { Shape } from '../models/Shape';
 
-const ROTATION_HANDLE_OFFSET = 30; // distance du handle de rotation par rapport au bord
-const ROTATION_HANDLE_RADIUS = 12; // rayon du handle (>= 44px zone de tap avec le hit-test élargi)
-const HANDLE_HIT_RADIUS = 22;      // zone de tap effective (44px diamètre)
+const ROTATION_HANDLE_OFFSET = 30;
+const ROTATION_HANDLE_RADIUS = 12;
+const HANDLE_HIT_RADIUS = 22;
+
+const ZOOM_MIN = 0.1;
+const ZOOM_MAX = 5;
+const ZOOM_SPEED = 0.001;
 
 const COLORS = {
     wall: { fill: '#64748b', stroke: '#334155', selected: '#3b82f6' },
@@ -12,9 +16,10 @@ const COLORS = {
     selectionOutline: '#3b82f6',
     background: '#f1f5f9',
     grid: '#e2e8f0',
+    origin: '#94a3b8',
 };
 
-type DragMode = 'none' | 'move' | 'rotate';
+type DragMode = 'none' | 'move' | 'rotate' | 'pan';
 
 export class CanvasManager {
     private canvas: HTMLCanvasElement;
@@ -22,13 +27,18 @@ export class CanvasManager {
     private shapes: Shape[] = [];
     private selectedShape: Shape | null = null;
 
+    // Caméra / viewport
+    private camOffset: Vector2 = new Vector2(0, 0); // décalage en pixels écran
+    private camZoom: number = 1;
+
     private dragMode: DragMode = 'none';
     private activePointerId: number | null = null;
     private dragOffset: Vector2 = new Vector2(0, 0);
     private dragStartAngle: number = 0;
     private shapeStartRotation: number = 0;
+    private panStart: Vector2 = new Vector2(0, 0);
+    private camOffsetStart: Vector2 = new Vector2(0, 0);
 
-    // Callback pour notifier Alpine de la sélection
     public onSelectionChange: ((shape: Shape | null) => void) | null = null;
 
     constructor(canvas: HTMLCanvasElement) {
@@ -41,15 +51,40 @@ export class CanvasManager {
         this.setupResizeObserver();
     }
 
+    // --- Conversions screen ↔ world ---
+
+    /** Convertit un point écran (pixel canvas) en coordonnées world */
+    private screenToWorld(screen: Vector2): Vector2 {
+        return new Vector2(
+            (screen.x - this.camOffset.x) / this.camZoom,
+            (screen.y - this.camOffset.y) / this.camZoom,
+        );
+    }
+
+    /** Convertit un point world en coordonnées écran */
+    private worldToScreen(world: Vector2): Vector2 {
+        return new Vector2(
+            world.x * this.camZoom + this.camOffset.x,
+            world.y * this.camZoom + this.camOffset.y,
+        );
+    }
+
     // --- Gestion du canvas ---
 
     private setupResizeObserver(): void {
         const parent = this.canvas.parentElement;
         if (!parent) return;
 
+        // Centrer la caméra au premier affichage
+        let initialized = false;
+
         const observer = new ResizeObserver(() => {
             this.canvas.width = parent.clientWidth;
             this.canvas.height = parent.clientHeight;
+            if (!initialized) {
+                this.camOffset = new Vector2(this.canvas.width / 2, this.canvas.height / 2);
+                initialized = true;
+            }
             this.render();
         });
         observer.observe(parent);
@@ -106,41 +141,51 @@ export class CanvasManager {
         this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
         this.canvas.addEventListener('pointerup', (e) => this.onPointerUp(e));
         this.canvas.addEventListener('pointercancel', (e) => this.onPointerUp(e));
+        this.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
         this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     }
 
-    private getCanvasPoint(e: PointerEvent): Vector2 {
+    private getScreenPoint(e: PointerEvent): Vector2 {
         const rect = this.canvas.getBoundingClientRect();
         return new Vector2(e.clientX - rect.left, e.clientY - rect.top);
     }
 
     private onPointerDown(e: PointerEvent): void {
-        // Ignorer les pointers secondaires (multi-touch safety)
         if (this.activePointerId !== null) return;
 
-        // Seulement bouton gauche (ou touch)
+        // Middle-click (1) ou right-click (2) → pan
+        if (e.button === 1 || e.button === 2) {
+            this.activePointerId = e.pointerId;
+            this.canvas.setPointerCapture(e.pointerId);
+            this.dragMode = 'pan';
+            this.panStart = this.getScreenPoint(e);
+            this.camOffsetStart = this.camOffset.clone();
+            return;
+        }
+
         if (e.button !== 0) return;
 
         this.activePointerId = e.pointerId;
         this.canvas.setPointerCapture(e.pointerId);
 
-        const point = this.getCanvasPoint(e);
+        const screenPoint = this.getScreenPoint(e);
+        const worldPoint = this.screenToWorld(screenPoint);
 
-        // Vérifier d'abord si on touche le handle de rotation du shape sélectionné
-        if (this.selectedShape && this.isOnRotationHandle(point, this.selectedShape)) {
+        // Handle de rotation (hit-test en world)
+        if (this.selectedShape && this.isOnRotationHandle(worldPoint, this.selectedShape)) {
             this.dragMode = 'rotate';
             this.dragStartAngle = Math.atan2(
-                point.y - this.selectedShape.position.y,
-                point.x - this.selectedShape.position.x,
+                worldPoint.y - this.selectedShape.position.y,
+                worldPoint.x - this.selectedShape.position.x,
             );
             this.shapeStartRotation = this.selectedShape.rotation;
             return;
         }
 
-        // Chercher un shape sous le pointer (du dessus vers le dessous)
+        // Hit-test shapes en world
         let hitShape: Shape | null = null;
         for (let i = this.shapes.length - 1; i >= 0; i--) {
-            if (this.shapes[i].containsPoint(point.x, point.y)) {
+            if (this.shapes[i].containsPoint(worldPoint.x, worldPoint.y)) {
                 hitShape = this.shapes[i];
                 break;
             }
@@ -149,11 +194,14 @@ export class CanvasManager {
         if (hitShape) {
             this.selectedShape = hitShape;
             this.dragMode = 'move';
-            this.dragOffset = point.subtract(hitShape.position);
+            this.dragOffset = worldPoint.subtract(hitShape.position);
             this.onSelectionChange?.(hitShape);
         } else {
+            // Clic dans le vide → pan
             this.selectedShape = null;
-            this.dragMode = 'none';
+            this.dragMode = 'pan';
+            this.panStart = screenPoint;
+            this.camOffsetStart = this.camOffset.clone();
             this.onSelectionChange?.(null);
         }
 
@@ -162,28 +210,33 @@ export class CanvasManager {
 
     private onPointerMove(e: PointerEvent): void {
         if (e.pointerId !== this.activePointerId) return;
-        if (this.dragMode === 'none' || !this.selectedShape) return;
+        if (this.dragMode === 'none') return;
 
-        const point = this.getCanvasPoint(e);
+        const screenPoint = this.getScreenPoint(e);
+
+        if (this.dragMode === 'pan') {
+            const delta = screenPoint.subtract(this.panStart);
+            this.camOffset = this.camOffsetStart.add(delta);
+            this.render();
+            return;
+        }
+
+        if (!this.selectedShape) return;
+        const worldPoint = this.screenToWorld(screenPoint);
 
         if (this.dragMode === 'move') {
-            const newPos = point.subtract(this.dragOffset);
-            this.selectedShape.position = newPos;
+            this.selectedShape.position = worldPoint.subtract(this.dragOffset);
         }
 
         if (this.dragMode === 'rotate') {
             const currentAngle = Math.atan2(
-                point.y - this.selectedShape.position.y,
-                point.x - this.selectedShape.position.x,
+                worldPoint.y - this.selectedShape.position.y,
+                worldPoint.x - this.selectedShape.position.x,
             );
             const deltaAngle = ((currentAngle - this.dragStartAngle) * 180) / Math.PI;
             let newRotation = this.shapeStartRotation + deltaAngle;
-
-            // Snap à 90°
             newRotation = Math.round(newRotation / 90) * 90;
-            // Normaliser 0-359
             newRotation = ((newRotation % 360) + 360) % 360;
-
             this.selectedShape.rotation = newRotation;
         }
 
@@ -192,15 +245,38 @@ export class CanvasManager {
 
     private onPointerUp(e: PointerEvent): void {
         if (e.pointerId !== this.activePointerId) return;
-        // Resynchroniser le panneau après un drag (position/rotation ont pu changer)
-        if (this.dragMode !== 'none' && this.selectedShape) {
+        if (this.dragMode !== 'none' && this.dragMode !== 'pan' && this.selectedShape) {
             this.onSelectionChange?.(this.selectedShape);
         }
         this.activePointerId = null;
         this.dragMode = 'none';
     }
 
-    // --- Hit-test du handle de rotation ---
+    // --- Zoom (molette) ---
+
+    private onWheel(e: WheelEvent): void {
+        e.preventDefault();
+
+        const rect = this.canvas.getBoundingClientRect();
+        const screenPoint = new Vector2(e.clientX - rect.left, e.clientY - rect.top);
+
+        // Point world sous le curseur avant zoom
+        const worldBefore = this.screenToWorld(screenPoint);
+
+        // Appliquer le zoom
+        const zoomDelta = -e.deltaY * ZOOM_SPEED;
+        this.camZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.camZoom * (1 + zoomDelta)));
+
+        // Recalculer l'offset pour garder le point world sous le curseur
+        this.camOffset = new Vector2(
+            screenPoint.x - worldBefore.x * this.camZoom,
+            screenPoint.y - worldBefore.y * this.camZoom,
+        );
+
+        this.render();
+    }
+
+    // --- Hit-test du handle de rotation (en world) ---
 
     private getRotationHandlePosition(shape: Shape): Vector2 {
         const rad = (shape.rotation * Math.PI) / 180;
@@ -211,11 +287,13 @@ export class CanvasManager {
         );
     }
 
-    private isOnRotationHandle(point: Vector2, shape: Shape): boolean {
+    private isOnRotationHandle(worldPoint: Vector2, shape: Shape): boolean {
         const handle = this.getRotationHandlePosition(shape);
-        const dx = point.x - handle.x;
-        const dy = point.y - handle.y;
-        return (dx * dx + dy * dy) <= HANDLE_HIT_RADIUS * HANDLE_HIT_RADIUS;
+        const dx = worldPoint.x - handle.x;
+        const dy = worldPoint.y - handle.y;
+        // Rayon de hit ajusté par le zoom (pour rester cliquable même dézoomé)
+        const hitRadius = HANDLE_HIT_RADIUS / this.camZoom;
+        return (dx * dx + dy * dy) <= hitRadius * hitRadius;
     }
 
     // --- Rendu ---
@@ -228,38 +306,80 @@ export class CanvasManager {
         ctx.fillStyle = COLORS.background;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        // Grille
-        this.drawGrid();
+        // Appliquer la transformation caméra
+        ctx.save();
+        ctx.translate(this.camOffset.x, this.camOffset.y);
+        ctx.scale(this.camZoom, this.camZoom);
 
-        // Shapes
+        this.drawGrid();
+        this.drawOrigin();
+
         for (const shape of this.shapes) {
             this.drawShape(shape, shape === this.selectedShape);
         }
 
-        // Handle de rotation pour le sélectionné
         if (this.selectedShape) {
             this.drawRotationHandle(this.selectedShape);
         }
+
+        ctx.restore();
     }
 
     private drawGrid(): void {
-        const { ctx, canvas } = this;
+        const { ctx } = this;
         const step = 50;
-        ctx.strokeStyle = COLORS.grid;
-        ctx.lineWidth = 1;
 
-        for (let x = 0; x <= canvas.width; x += step) {
+        // Calculer les limites visibles en world
+        const topLeft = this.screenToWorld(new Vector2(0, 0));
+        const bottomRight = this.screenToWorld(new Vector2(this.canvas.width, this.canvas.height));
+
+        const startX = Math.floor(topLeft.x / step) * step;
+        const endX = Math.ceil(bottomRight.x / step) * step;
+        const startY = Math.floor(topLeft.y / step) * step;
+        const endY = Math.ceil(bottomRight.y / step) * step;
+
+        ctx.strokeStyle = COLORS.grid;
+        ctx.lineWidth = 1 / this.camZoom;
+
+        for (let x = startX; x <= endX; x += step) {
             ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, canvas.height);
+            ctx.moveTo(x, startY);
+            ctx.lineTo(x, endY);
             ctx.stroke();
         }
-        for (let y = 0; y <= canvas.height; y += step) {
+        for (let y = startY; y <= endY; y += step) {
             ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(canvas.width, y);
+            ctx.moveTo(startX, y);
+            ctx.lineTo(endX, y);
             ctx.stroke();
         }
+    }
+
+    private drawOrigin(): void {
+        const { ctx } = this;
+        const size = 20;
+
+        ctx.lineWidth = 2 / this.camZoom;
+
+        // Axe X (rouge)
+        ctx.beginPath();
+        ctx.strokeStyle = '#ef4444';
+        ctx.moveTo(0, 0);
+        ctx.lineTo(size, 0);
+        ctx.stroke();
+
+        // Axe Y (vert)
+        ctx.beginPath();
+        ctx.strokeStyle = '#22c55e';
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, size);
+        ctx.stroke();
+
+        // Point central
+        ctx.beginPath();
+        ctx.arc(0, 0, 3 / this.camZoom, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.origin;
+        ctx.fill();
     }
 
     private drawShape(shape: Shape, isSelected: boolean): void {
@@ -270,21 +390,32 @@ export class CanvasManager {
         ctx.translate(shape.position.x, shape.position.y);
         ctx.rotate((shape.rotation * Math.PI) / 180);
 
-        // Rectangle
         ctx.fillStyle = colors.fill;
         ctx.fillRect(-shape.largeur / 2, -shape.longueur / 2, shape.largeur, shape.longueur);
 
-        // Contour
         ctx.strokeStyle = isSelected ? COLORS.selectionOutline : colors.stroke;
-        ctx.lineWidth = isSelected ? 3 : 1;
+        ctx.lineWidth = (isSelected ? 3 : 1) / this.camZoom;
         ctx.strokeRect(-shape.largeur / 2, -shape.longueur / 2, shape.largeur, shape.longueur);
 
-        // Label
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(shape.type === 'wall' ? 'Mur' : 'Rack', 0, 0);
+        // Label : orienté dans le sens le plus long, masqué si pas assez de place
+        const label = shape.type === 'wall' ? 'Mur' : 'Rack';
+        const maxDim = Math.max(shape.largeur, shape.longueur);
+        const minDim = Math.min(shape.largeur, shape.longueur);
+        const fontSize = Math.min(minDim * 0.7, maxDim * 0.25, 14);
+
+        if (fontSize >= 6) {
+            ctx.save();
+            // Pivoter le texte de 90° si le shape est plus haut que large
+            if (shape.longueur > shape.largeur) {
+                ctx.rotate(-Math.PI / 2);
+            }
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `${fontSize}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, 0, 0);
+            ctx.restore();
+        }
 
         ctx.restore();
     }
@@ -292,29 +423,28 @@ export class CanvasManager {
     private drawRotationHandle(shape: Shape): void {
         const { ctx } = this;
         const handlePos = this.getRotationHandlePosition(shape);
+        const handleRadius = ROTATION_HANDLE_RADIUS / this.camZoom;
 
-        // Ligne du centre au handle
         ctx.beginPath();
         ctx.strokeStyle = COLORS.selectionOutline;
-        ctx.lineWidth = 2;
-        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 2 / this.camZoom;
+        ctx.setLineDash([4 / this.camZoom, 4 / this.camZoom]);
         ctx.moveTo(shape.position.x, shape.position.y);
         ctx.lineTo(handlePos.x, handlePos.y);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Cercle du handle
         ctx.beginPath();
-        ctx.arc(handlePos.x, handlePos.y, ROTATION_HANDLE_RADIUS, 0, Math.PI * 2);
+        ctx.arc(handlePos.x, handlePos.y, handleRadius, 0, Math.PI * 2);
         ctx.fillStyle = COLORS.rotationHandle;
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2 / this.camZoom;
         ctx.stroke();
 
-        // Icône rotation (flèche circulaire simplifiée)
         ctx.fillStyle = '#ffffff';
-        ctx.font = '14px sans-serif';
+        const fontSize = Math.max(10, 14 / this.camZoom);
+        ctx.font = `${fontSize}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('↻', handlePos.x, handlePos.y);
