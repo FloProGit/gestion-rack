@@ -133,8 +133,14 @@
                 </label>
             </div>
 
-            {{-- Supprimer --}}
-            <div class="mt-auto px-4 py-4 border-t border-gray-200">
+            {{-- Actions --}}
+            <div class="mt-auto px-4 py-4 border-t border-gray-200 flex flex-col gap-2">
+                <button
+                    @click="duplicateSelected()"
+                    class="w-full px-4 py-2 text-sm font-medium text-white bg-blue-500 rounded-lg hover:bg-blue-600 active:bg-blue-700 transition-colors"
+                >
+                    Dupliquer
+                </button>
                 <button
                     @click="removeSelected()"
                     class="w-full px-4 py-2 text-sm font-medium text-white bg-red-500 rounded-lg hover:bg-red-600 active:bg-red-700 transition-colors"

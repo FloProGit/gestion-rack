@@ -130,6 +130,31 @@ export class CanvasManager {
         this.render();
     }
 
+    /** Duplique le shape sélectionné avec un offset, sélectionne la copie */
+    duplicateSelected(newId: string, offsetX: number = 20, offsetY: number = 20): Shape | null {
+        if (!this.selectedShape) return null;
+        const src = this.selectedShape;
+
+        const clone = new Shape(
+            newId,
+            src.type,
+            new Vector2(src.position.x + offsetX, src.position.y + offsetY),
+            src.largeur,
+            src.longueur,
+            src.rotation,
+        );
+        // Copier les propriétés spécifiques si Wall
+        if ('epaisseur' in src) {
+            (clone as any).epaisseur = (src as any).epaisseur;
+        }
+
+        this.shapes.push(clone);
+        this.selectedShape = clone;
+        this.onSelectionChange?.(clone);
+        this.render();
+        return clone;
+    }
+
     serialize(): Record<string, unknown>[] {
         return this.shapes.map(s => s.serialize());
     }

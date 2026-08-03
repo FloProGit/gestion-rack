@@ -1,5 +1,6 @@
 import { CanvasManager } from './editor/CanvasManager';
 import { Vector2 } from './models/Vector2';
+import { Shape } from './models/Shape';
 import { Wall } from './models/Wall';
 import { Rack } from './models/Rack';
 
@@ -8,6 +9,9 @@ let idCounter = 0;
 function nextId(prefix: string): string {
     return `${prefix}_${++idCounter}`;
 }
+
+// Clipboard interne (copie du shape sérialisé)
+let clipboard: ReturnType<Shape['serialize']> | null = null;
 
 // Expose le composant Alpine pour l'éditeur
 document.addEventListener('alpine:init', () => {
@@ -73,6 +77,8 @@ document.addEventListener('alpine:init', () => {
                 manager.onSelectionChange = (shape) => {
                     this.syncFromShape(shape);
                 };
+
+                document.addEventListener('keydown', (e) => this.handleKeydown(e));
             },
 
             toggleUnit() {
@@ -122,8 +128,79 @@ document.addEventListener('alpine:init', () => {
                 manager.addShape(rack);
             },
 
+            duplicateSelected() {
+                if (!manager) return;
+                const shape = manager.getSelectedShape();
+                if (!shape) return;
+                manager.duplicateSelected(nextId(shape.type));
+            },
+
+            copySelected() {
+                if (!manager) return;
+                const shape = manager.getSelectedShape();
+                if (!shape) return;
+                clipboard = shape.serialize();
+            },
+
+            paste() {
+                if (!manager || !clipboard) return;
+                const data = clipboard;
+                const id = nextId(data.type as string);
+                let shape: Shape;
+
+                if (data.type === 'wall') {
+                    shape = new Wall(
+                        id,
+                        new Vector2((data.x as number) + 20, (data.y as number) + 20),
+                        data.largeur as number,
+                        data.longueur as number,
+                        data.rotation as number,
+                        (data.epaisseur as number) ?? 14,
+                    );
+                } else {
+                    shape = new Rack(
+                        id,
+                        new Vector2((data.x as number) + 20, (data.y as number) + 20),
+                        data.largeur as number,
+                        data.longueur as number,
+                        data.rotation as number,
+                    );
+                }
+
+                manager.addShape(shape);
+                // Sélectionner le collé — on utilise updateSelectedShape pour déclencher la sélection
+                // Accès direct au shape via la liste
+                (manager as any).selectedShape = shape;
+                (manager as any).onSelectionChange?.(shape);
+                (manager as any).render();
+            },
+
             removeSelected() {
                 manager?.removeSelected();
+            },
+
+            handleKeydown(e: KeyboardEvent) {
+                // Ignorer si on est dans un input
+                if ((e.target as HTMLElement).tagName === 'INPUT') return;
+
+                if ((e.ctrlKey || e.metaKey) && e.key === 'd') {
+                    e.preventDefault();
+                    this.duplicateSelected();
+                }
+                if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
+                    e.preventDefault();
+                    this.copySelected();
+                }
+                if ((e.ctrlKey || e.metaKey) && e.key === 'v') {
+                    e.preventDefault();
+                    this.paste();
+                }
+                if (e.key === 'Delete' || e.key === 'Backspace') {
+                    if (this.hasSelection) {
+                        e.preventDefault();
+                        this.removeSelected();
+                    }
+                }
             },
         };
     });
